@@ -138,6 +138,8 @@ label.lbl{display:block; font-size:11.5px; font-weight:700; color:var(--ink2); m
 .blk:last-child{border-bottom:0}
 .blk .tm{font-size:10.5px; color:var(--ink3); font-weight:700; width:104px; flex:0 0 auto; text-align:left; white-space:nowrap}
 .blk .nm{flex:1; font-weight:700}
+.blkbtn{display:flex; align-items:center; gap:10px; flex:1; min-width:0; background:transparent; border:0; padding:0; font:inherit; color:inherit; text-align:right; cursor:pointer}
+.blkbtn .pencil{color:var(--ink3); font-size:12px; flex:0 0 auto}
 .blk.now{background:var(--sky-soft); border-radius:10px; padding:7px 9px; border-bottom:0; margin:2px -2px}
 .blk.now .tm{color:#2E7FA6}
 
@@ -270,20 +272,25 @@ var ROUTINE = [
   {id:"maghrib", t:"المغرب"}, {id:"isha", t:"العشاء"},
   {id:"quran", t:"قرآن"}, {id:"sport", t:"رياضة"}, {id:"study", t:"مذاكرة"}
 ];
-var PLAN = [
-  {a:5, b:6,  t:"قيام وقرآن وفجر"},
-  {a:6, b:7,  t:"تمرين"},
-  {a:7, b:8,  t:"فطار"},
-  {a:8, b:13, t:"شغل"},
-  {a:13,b:14, t:"بريك"},
-  {a:14,b:16, t:"راحة / نوم"},
-  {a:16,b:19, t:"شغل"},
-  {a:19,b:20, t:"عشا وعيلة"},
-  {a:20,b:22, t:"وقت حر"}
-];
+function defaultPlan(){
+  return [
+    {id:"p1", from:"05:00", to:"06:00", t:"قيام وقرآن وفجر"},
+    {id:"p2", from:"06:00", to:"07:00", t:"تمرين"},
+    {id:"p3", from:"07:00", to:"08:00", t:"فطار"},
+    {id:"p4", from:"08:00", to:"13:00", t:"شغل"},
+    {id:"p5", from:"13:00", to:"14:00", t:"بريك"},
+    {id:"p6", from:"14:00", to:"16:00", t:"راحة / نوم"},
+    {id:"p7", from:"16:00", to:"19:00", t:"شغل"},
+    {id:"p8", from:"19:00", to:"20:00", t:"عشا وعيلة"},
+    {id:"p9", from:"20:00", to:"22:00", t:"وقت حر"}
+  ];
+}
+function hm(s){ var a = String(s || "0:0").split(":"); return (Number(a[0]) || 0) * 60 + (Number(a[1]) || 0); }
+function t12(s){ var m = hm(s), h = Math.floor(m / 60) % 24, mi = m % 60, hh = h % 12; if (hh === 0) hh = 12; return ar(hh + ":" + pad(mi)) + (h < 12 ? " ص" : " م"); }
+function inBlock(b, nowM){ var a = hm(b.from), z = hm(b.to); if (a === z) return false; return a < z ? (nowM >= a && nowM < z) : (nowM >= a || nowM < z); }
 
 function blank(){
-  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], timer:{on:false, at:null}};
+  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), timer:{on:false, at:null}};
 }
 var state = load();
 
@@ -414,7 +421,7 @@ var SECS = [
   {id:"data", t:"البيانات"}
 ];
 var active = "home";
-var ui = {cal:null, calSel:null, moneyP:"month", logP:"month", goalScope:"month"};
+var ui = {cal:null, calSel:null, moneyP:"month", logP:"month", goalScope:"month", planEdit:null};
 
 function navHTML(){
   return SECS.map(function(s){
@@ -474,11 +481,22 @@ function secHome(){
   '</div>');
 
   /* plan */
-  out.push('<div class="card"><div class="h"><h2>خطة اليوم</h2><span class="sub">' + ar("٥ ص — ١٠ م") + '</span></div>' +
-    '<div class="plan">' + PLAN.map(function(b){
-      var on = nowH >= b.a && nowH < b.b;
-      return '<div class="blk' + (on ? " now" : "") + '"><span class="tm">' + hhmm(b.a) + ' — ' + hhmm(b.b) + '</span><span class="nm">' + b.t + '</span></div>';
-    }).join("") + '</div>' +
+  var nowM = p.h * 60 + p.mi;
+  var planList = (state.plan || []).slice().sort(function(x, y){ return hm(x.from) - hm(y.from); });
+  out.push('<div class="card" id="planCard"><div class="h"><h2>خطة اليوم</h2><span class="sub">بتوقيت القاهرة</span></div>' +
+    '<div class="plan">' + (planList.length ? planList.map(function(b){
+      var on = inBlock(b, nowM);
+      return '<div class="blk' + (on ? " now" : "") + '">' +
+        '<button class="blkbtn" data-act="plan-edit" data-id="' + b.id + '">' +
+          '<span class="tm">' + t12(b.from) + ' — ' + t12(b.to) + '</span>' +
+          '<span class="nm">' + esc(b.t) + '</span>' +
+          '<span class="pencil" aria-hidden="true">✎</span>' +
+        '</button>' +
+        '<button class="x" data-act="plan-del" data-id="' + b.id + '" aria-label="امسح البند">✕</button>' +
+      '</div>';
+    }).join("") : empty("مفيش بنود — ضيف أول بند تحت")) + '</div>' +
+    planForm() +
+    '<p class="note" style="margin-top:8px">اضغط على أي بند تعدّل وقته أو اسمه. الأوقات بتوقيت القاهرة.</p>' +
   '</div>');
 
   out.push('</div><div class="col">');
@@ -514,6 +532,21 @@ function secHome(){
 
   out.push('</div></div>');
   return out.join("");
+}
+
+function planForm(){
+  var ed = ui.planEdit ? (state.plan || []).filter(function(x){ return x.id === ui.planEdit; })[0] : null;
+  return '<form data-form="plan" style="margin-top:11px">' +
+    '<div class="row" style="margin-bottom:7px">' +
+      '<label class="lbl" style="flex:1 1 100px;margin:0">من<input class="in" type="time" name="from" value="' + (ed ? ed.from : "") + '"></label>' +
+      '<label class="lbl" style="flex:1 1 100px;margin:0">إلى<input class="in" type="time" name="to" value="' + (ed ? ed.to : "") + '"></label>' +
+    '</div>' +
+    '<div class="row">' +
+      '<input class="in" name="t" value="' + esc(ed ? ed.t : "") + '" placeholder="اسم البند" style="flex:2 1 140px" autocomplete="off">' +
+      '<button class="btn pri" type="submit" style="flex:0 0 auto">' + (ed ? "احفظ التعديل" : "أضف بند") + '</button>' +
+      (ed ? '<button class="btn ghost" type="button" data-act="plan-cancel" style="flex:0 0 auto">إلغاء</button>' : '') +
+    '</div>' +
+  '</form>';
 }
 
 function calHTML(ck, mini){
@@ -1017,6 +1050,18 @@ var ACT = {
     c.dues = (c.dues || []).filter(function(x){ return x.id !== a[1]; });
     save(); render();
   },
+  "plan-edit": function(id){
+    ui.planEdit = id; render();
+    var c = document.getElementById("planCard");
+    if (c) { c.scrollIntoView({block: "center", behavior: "smooth"}); }
+    setTimeout(function(){ var f = document.querySelector('form[data-form="plan"] input[name="t"]'); if (f) f.focus(); }, 120);
+  },
+  "plan-cancel": function(){ ui.planEdit = null; render(); },
+  "plan-del": function(id){
+    state.plan = (state.plan || []).filter(function(x){ return x.id !== id; });
+    if (ui.planEdit === id) ui.planEdit = null;
+    save(); render(); toast("اتمسح من الخطة");
+  },
   "money-period": function(p){ ui.moneyP = p; render(); },
   "log-period": function(p){ ui.logP = p; render(); },
   "money-del": function(id){
@@ -1107,6 +1152,19 @@ var FORMS = {
     state.money.push({id: uid(), date: f.date.value || today(), label: label || "حركة", amount: amt, dir: f.dir.value});
     save(); render(); toast("اتضافت");
   },
+  plan: function(f){
+    var from = f.from.value, to = f.to.value, t = f.t.value.trim();
+    if (!from || !to || !t) { toast("اكتب الوقت واسم البند"); return; }
+    if (ui.planEdit) {
+      var b = (state.plan || []).filter(function(x){ return x.id === ui.planEdit; })[0];
+      if (b) { b.from = from; b.to = to; b.t = t; }
+      ui.planEdit = null; save(); render(); toast("اتعدل");
+    } else {
+      state.plan = state.plan || [];
+      state.plan.push({id: uid(), from: from, to: to, t: t});
+      save(); render(); toast("اتضاف للخطة");
+    }
+  },
   note: function(f){
     var k = f.date.value || f.getAttribute("data-date");
     day(k).note = f.note.value.trim();
@@ -1121,7 +1179,7 @@ function render(){
   document.getElementById("view").innerHTML = R[active]();
   var p = nowP();
   document.getElementById("hDate").textContent = fmtLong(today());
-  document.getElementById("hClock").textContent = fmtClock(p.h, p.mi);
+  document.getElementById("hClock").textContent = fmtClock(p.h, p.mi) + " · القاهرة";
   window.scrollTo(0, y);
   var on = document.querySelector('.tab.on');
   if (on && on.scrollIntoView) { try { on.scrollIntoView({inline: "center", block: "nearest"}); } catch (e) {} }
@@ -1162,7 +1220,9 @@ setInterval(function(){
 setInterval(function(){
   var p = nowP();
   var c = document.getElementById("hClock");
-  if (c) c.textContent = fmtClock(p.h, p.mi);
+  if (c) c.textContent = fmtClock(p.h, p.mi) + " · القاهرة";
+  var d = document.getElementById("hDate");
+  if (d) d.textContent = fmtLong(today());
 }, 30000);
 
 render();
