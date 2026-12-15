@@ -195,6 +195,22 @@ svg.chart{width:100%; height:auto; display:block; overflow:visible}
   .card{padding:17px}
   .day{aspect-ratio:auto; min-height:52px}
 }
+
+/* ===== rollover label ===== */
+.rolltag{display:inline-block; font-size:9.5px; font-weight:700; color:var(--gold); background:var(--gold-soft); border-radius:6px; padding:1px 5px; margin-inline-start:6px; vertical-align:middle; white-space:nowrap}
+/* ===== lock gate ===== */
+#gate{position:fixed; inset:0; z-index:99; background:var(--bg); display:flex; align-items:flex-start; justify-content:center; padding:38px 18px; overflow:auto}
+#gate .box{width:100%; max-width:350px; background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:20px; box-shadow:var(--shadow)}
+#gate .mk{width:44px; height:44px; border-radius:13px; background:var(--navy); color:#fff; font-family:"Noto Kufi Arabic",sans-serif; font-size:22px; font-weight:800; display:flex; align-items:center; justify-content:center; margin-bottom:14px}
+#gate h2{font-size:17px; margin:0 0 7px; font-family:"Noto Kufi Arabic",sans-serif; color:var(--ink)}
+#gate p{font-size:12.5px; color:var(--ink2); line-height:1.65; margin:0 0 12px; font-weight:600}
+#gate .in{width:100%; margin-bottom:9px; box-sizing:border-box}
+#gate .err{font-size:12px; color:var(--danger); font-weight:700; margin:0 0 9px; display:none}
+#gate .err.on{display:block}
+#gate .lk{display:inline-block; font-size:11.5px; color:var(--gold); font-weight:700; text-decoration:underline; cursor:pointer; background:none; border:0; padding:0; font-family:inherit; margin-top:11px}
+#gate .chk2{display:flex; align-items:center; gap:7px; font-size:12px; color:var(--ink2); font-weight:600; margin:2px 0 13px; line-height:1.5}
+#gate .fine{font-size:10.5px; color:var(--ink3); font-weight:600; line-height:1.7; margin-top:12px; border-top:1px dashed var(--line); padding-top:10px}
+#gate .btn{width:100%; margin-top:2px}
 </style>
 </head>
 <body>
@@ -226,6 +242,8 @@ var TZ = "Africa/Cairo";
 var DOW = ["الأحد","الاتنين","التلات","الأربع","الخميس","الجمعة","السبت"];
 var MON = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
 var KEY = "mamdouh-system.v1";
+var LOCK_KEY = "mamdouh-system.lock";
+var UNLOCK_KEY = "mamdouh-system.unlocked";
 var CUPS = 12;            /* 12 كوباية = ٣ لتر */
 var CURR = "ج.م";
 
@@ -293,6 +311,7 @@ function blank(){
   return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), timer:{on:false, at:null}};
 }
 var state = load();
+rollTasks();
 
 function load(){
   var b = blank();
@@ -321,6 +340,7 @@ function day(k){
 function dayHas(k){
   var d = state.days[k];
   if (!d) return false;
+  if (d.tstats && d.tstats.tt > 0) return true;
   if (d.note) return true;
   if (d.water > 0 || d.timerSec > 0) return true;
   if (d.sleep != null || d.workout) return true;
@@ -332,15 +352,16 @@ function dayHas(k){
 function scoreOf(k){
   var d = state.days[k] || {};
   var rd = ROUTINE.filter(function(r){ return (d.routine || {})[r.id]; }).length;
-  var ts = state.tasks.filter(function(t){ return t.date === k; });
-  var td = ts.filter(function(t){ return t.done; }).length;
+  var ts = null, td = 0, tt = 0;
+  if (d.tstats) { td = d.tstats.td; tt = d.tstats.tt; }
+  else { ts = state.tasks.filter(function(t){ return t.date === k; }); td = ts.filter(function(t){ return t.done; }).length; tt = ts.length; }
   var water = Math.min(CUPS, d.water || 0);
   var logged = ((d.sleep != null && d.sleep > 0) ? 1 : 0) + (state.weights.some(function(w){ return w.date === k; }) ? 1 : 0);
-  var rp = rd / ROUTINE.length, wp = water / CUPS, tp = ts.length ? td / ts.length : null;
+  var rp = rd / ROUTINE.length, wp = water / CUPS, tp = tt ? td / tt : null;
   var s = (tp === null)
     ? rp * 75 + wp * 15 + (logged / 2) * 10
     : rp * 45 + tp * 30 + wp * 15 + (logged / 2) * 10;
-  return {score: Math.round(s), rd:rd, rt:ROUTINE.length, td:td, tt:ts.length, water:water, logged:logged};
+  return {score: Math.round(s), rd:rd, rt:ROUTINE.length, td:td, tt:tt, water:water, logged:logged};
 }
 function weekStart(k){
   /* الأسبوع يبدأ السبت */
@@ -401,6 +422,39 @@ function bar(pct, gold){
   return '<div class="bar' + (gold ? ' gold' : '') + '"><i style="width:' + Math.min(100, Math.max(0, pct)) + '%"></i></div>';
 }
 function empty(t){ return '<div class="empty">' + t + '</div>'; }
+
+/* ============ rollover ============ */
+/* تاسك مش مخلص بيرحّل على النهارده، مع الاحتفاظ بالتاريخ الأصلي.
+   كل يوم بيتحفظ فيه عدد التاسكات اللي كان عليه (tstats) قبل الترحيل،
+   فسكور الأيام اللي فاتت ما بيتغيّرش. */
+function rollTasks(){
+  var t = today(), moved = false, byDay = {};
+  state.tasks.forEach(function(x){
+    if (!x.done && x.date && x.date < t) { (byDay[x.date] = byDay[x.date] || []).push(x); }
+  });
+  Object.keys(byDay).forEach(function(k){
+    var d = day(k);
+    if (!d.tstats) {
+      var ts = state.tasks.filter(function(x){ return x.date === k; });
+      d.tstats = {td: ts.filter(function(x){ return x.done; }).length, tt: ts.length};
+    }
+    byDay[k].forEach(function(x){
+      if (!x.orig) x.orig = x.date;
+      x.date = t;
+      x.rolled = t;
+      moved = true;
+    });
+  });
+  if (moved) save();
+  return moved;
+}
+function rollTag(t){
+  if (t.done || !t.orig) return "";
+  var tk = today();
+  if (t.date !== tk || !(t.orig < tk)) return "";
+  var lbl = (t.orig === addDays(tk, -1)) ? "مرحّل من إمبارح" : ("مرحّل من " + fmtShort(t.orig));
+  return '<span class="rolltag">' + lbl + '</span>';
+}
 function greet(){
   var h = nowP().h;
   if (h < 12) return "صباح الخير";
@@ -466,7 +520,7 @@ function secHome(){
     '</form>' +
     (tasks.length ? tasks.map(function(t){
       return '<div class="item"><button class="chk' + (t.done ? " on" : "") + '" data-act="task-toggle" data-id="' + t.id + '" aria-label="تم"></button>' +
-        '<div class="tx' + (t.done ? " done" : "") + '">' + esc(t.title) + '</div>' +
+        '<div class="tx' + (t.done ? " done" : "") + '">' + esc(t.title) + rollTag(t) + '</div>' +
         '<button class="x" data-act="task-del" data-id="' + t.id + '" aria-label="امسح">✕</button></div>';
     }).join("") : empty("لسه مفيش تاسكات النهارده")) +
   '</div>');
@@ -1207,7 +1261,7 @@ document.getElementById("restoreFile").addEventListener("change", function(ev){
       if (!o || typeof o !== "object" || !o.days) throw new Error("bad");
       var b = blank();
       Object.keys(b).forEach(function(k){ if (o[k] === undefined) o[k] = b[k]; });
-      state = o; save(); render(); toast("النسخة رجعت");
+      state = o; rollTasks(); save(); render(); toast("النسخة رجعت");
     } catch (e) { toast("الملف مش نسخة صالحة"); }
   };
   rd.readAsText(file);
@@ -1223,9 +1277,126 @@ setInterval(function(){
   if (c) c.textContent = fmtClock(p.h, p.mi) + " · القاهرة";
   var d = document.getElementById("hDate");
   if (d) d.textContent = fmtLong(today());
+  if (rollTasks()) render();
 }, 30000);
 
-render();
+
+/* ============ lock gate ============ */
+/* ساتر على الجهاز، مش قفل حقيقي: الصفحة والكود مفتوحين لأي حد يعرف اللينك. */
+function lockRec(){
+  try { var r = localStorage.getItem(LOCK_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; }
+}
+function isUnlocked(){
+  try { return localStorage.getItem(UNLOCK_KEY) === "1"; } catch (e) { return false; }
+}
+function hashPw(pw, salt){
+  if (!(window.crypto && crypto.subtle && crypto.subtle.importKey)) return null;
+  var enc = new TextEncoder();
+  return crypto.subtle.importKey("raw", enc.encode(salt + "|" + pw), {name:"PBKDF2"}, false, ["deriveBits"]).then(function(k){
+    return crypto.subtle.deriveBits({name:"PBKDF2", salt: enc.encode(salt), iterations: 150000, hash:"SHA-256"}, k, 256);
+  }).then(function(bits){
+    var h = "";
+    new Uint8Array(bits).forEach(function(b){ h += ("00" + b.toString(16)).slice(-2); });
+    return "pbkdf2-sha256-150000:" + h;
+  });
+}
+var gateBox = null;
+function gateHTML(mode){
+  if (mode === "create") {
+    return '<div class="mk">M</div>' +
+      '<h2>اقفل السيستم بكلمة سر</h2>' +
+      '<p>أول مرة تفتح على الجهاز ده. الكلمة بتتخزن مشفّرة على الجهاز نفسه بس — مش على السيرفر ومش بتوصل لحد.</p>' +
+      '<input class="in" id="gp1" type="password" autocomplete="new-password" placeholder="كلمة السر">' +
+      '<input class="in" id="gp2" type="password" autocomplete="new-password" placeholder="اكتبها تاني">' +
+      '<label class="chk2"><input type="checkbox" id="grem"> افتح على طول على الجهاز ده من غير ما يسألني تاني</label>' +
+      '<div class="err" id="gerr"></div>' +
+      '<button class="btn pri" id="gok">احفظ وافتح</button>' +
+      '<p class="fine">القفل ده ساتر على الجهاز، مش حماية للسيرفر: الصفحة والكود مفتوحين لأي حد يعرف اللينك. اللي بيحمي بياناتك فعلًا إنها متخزنة على تليفونك بس.</p>';
+  }
+  if (mode === "forgot") {
+    return '<div class="mk">M</div>' +
+      '<h2>نسيت كلمة السر</h2>' +
+      '<p>مفيش استرجاع للكلمة. كل بياناتك — التاسكات، الأهداف، الفلوس، الكورسات — متخزنة في المتصفح ده بس، مش على السيرفر، فمفيش نسخة تانية نقدر نرجّعها.</p>' +
+      '<p>لو مسحت، بتبدأ من الأول والبيانات القديمة بتروح. لو نزّلت نسخة احتياطية من «البيانات» قبل كده، تقدر ترجّعها بعد ما تبدأ من جديد.</p>' +
+      '<button class="btn danger" id="gwipe">امسح البيانات وابدأ من جديد</button>' +
+      '<button class="lk" id="gback">رجوع</button>';
+  }
+  return '<div class="mk">M</div>' +
+    '<h2>ادخل كلمة السر</h2>' +
+    '<p>السيستم مقفول على الجهاز ده.</p>' +
+    '<input class="in" id="gp1" type="password" autocomplete="current-password" placeholder="كلمة السر">' +
+    '<label class="chk2"><input type="checkbox" id="grem"> افتح على طول على الجهاز ده من غير ما يسألني تاني</label>' +
+    '<div class="err" id="gerr"></div>' +
+    '<button class="btn pri" id="gok">افتح</button>' +
+    '<button class="lk" id="gforgot">نسيت كلمة السر؟</button>';
+}
+function gateErr(msg){
+  var e = document.getElementById("gerr");
+  if (e) { e.textContent = msg; e.className = "err on"; }
+}
+function showGate(mode){
+  var wrap = document.querySelector(".wrap");
+  if (wrap) wrap.style.display = "none";
+  if (!gateBox) { gateBox = document.createElement("div"); gateBox.id = "gate"; document.body.appendChild(gateBox); }
+  gateBox.innerHTML = '<div class="box">' + gateHTML(mode) + '</div>';
+  var ok = document.getElementById("gok");
+  if (ok) ok.onclick = function(){ submitGate(mode); };
+  var fg = document.getElementById("gforgot");
+  if (fg) fg.onclick = function(){ showGate("forgot"); };
+  var bk = document.getElementById("gback");
+  if (bk) bk.onclick = function(){ showGate("unlock"); };
+  var wp = document.getElementById("gwipe");
+  if (wp) wp.onclick = function(){
+    try { localStorage.removeItem(KEY); localStorage.removeItem(LOCK_KEY); localStorage.removeItem(UNLOCK_KEY); } catch (e) {}
+    location.reload();
+  };
+  var p1 = document.getElementById("gp1");
+  if (p1) {
+    p1.focus();
+    p1.onkeydown = function(e){ if (e.key === "Enter") submitGate(mode); };
+  }
+  var p2 = document.getElementById("gp2");
+  if (p2) p2.onkeydown = function(e){ if (e.key === "Enter") submitGate(mode); };
+}
+function submitGate(mode){
+  var p1 = document.getElementById("gp1"), rem = document.getElementById("grem");
+  var pw = p1 ? p1.value : "";
+  if (mode === "create") {
+    var p2 = document.getElementById("gp2");
+    if (String(pw).length < 4) return gateErr("خليها ٤ حروف أو أرقام على الأقل");
+    if (pw !== (p2 ? p2.value : "")) return gateErr("الكلمتين مش زي بعض");
+    var salt = uid() + uid();
+    var h = hashPw(pw, salt);
+    if (!h) return gateErr("المتصفح ده مش مسامح نحفظ قفل — افتح الصفحة من لينك https");
+    h.then(function(hash){
+      try { localStorage.setItem(LOCK_KEY, JSON.stringify({v:1, alg:"pbkdf2-sha256-150000", salt:salt, hash:hash})); }
+      catch (e) { return gateErr("المتصفح مش مسامح نخزن حاجة"); }
+      if (rem && rem.checked) { try { localStorage.setItem(UNLOCK_KEY, "1"); } catch (e) {} }
+      openApp();
+    }, function(){ gateErr("حصلت مشكلة في التشفير — جرّب تاني"); });
+    return;
+  }
+  var rec = lockRec();
+  if (!rec) { showGate("create"); return; }
+  var c = hashPw(pw, rec.salt);
+  if (!c) return gateErr("المتصفح ده مش مسامح نفتح القفل — افتح الصفحة من لينك https");
+  c.then(function(hash){
+    if (hash !== rec.hash) return gateErr("كلمة السر غلط");
+    if (rem && rem.checked) { try { localStorage.setItem(UNLOCK_KEY, "1"); } catch (e) {} }
+    openApp();
+  }, function(){ gateErr("حصلت مشكلة في التشفير — جرّب تاني"); });
+}
+function openApp(){
+  if (gateBox && gateBox.parentNode) { gateBox.parentNode.removeChild(gateBox); }
+  gateBox = null;
+  var wrap = document.querySelector(".wrap");
+  if (wrap) wrap.style.display = "";
+  render();
+}
+(function bootLock(){
+  if (lockRec() && isUnlocked()) { openApp(); return; }
+  showGate(lockRec() ? "unlock" : "create");
+})();
 })();
 </script>
 </body>
