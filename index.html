@@ -308,7 +308,7 @@ function t12(s){ var m = hm(s), h = Math.floor(m / 60) % 24, mi = m % 60, hh = h
 function inBlock(b, nowM){ var a = hm(b.from), z = hm(b.to); if (a === z) return false; return a < z ? (nowM >= a && nowM < z) : (nowM >= a || nowM < z); }
 
 function blank(){
-  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), timer:{on:false, at:null},
+  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), routineItems:ROUTINE.map(function(r){ return {id:r.id, t:r.t}; }), timer:{on:false, at:null},
           commitments:[], settings:{monthStart:15, salary:0, salaryFrom:null}};
 }
 var state = load();
@@ -331,7 +331,18 @@ function save(){
   catch (e) { toast("مساحة المتصفح امتلت — نزّل نسخة من «البيانات»"); }
 }
 /* ============ settings + month that starts on the 15th ============ */
+function fixRoutineItems(){
+  if (!Array.isArray(state.routineItems)) {
+    state.routineItems = ROUTINE.map(function(r){ return {id:r.id, t:r.t}; });
+    return;
+  }
+  state.routineItems = state.routineItems.filter(function(r){
+    return r && typeof r.id === "string" && r.id.length && typeof r.t === "string" && r.t.trim();
+  });
+}
+function routineItems(){ return Array.isArray(state.routineItems) ? state.routineItems : ROUTINE; }
 function fixSettings(){
+  fixRoutineItems();
   if (!state.settings || typeof state.settings !== "object") state.settings = {};
   var s = state.settings, ms = Number(s.monthStart);
   s.monthStart = (ms >= 1 && ms <= 28) ? Math.round(ms) : 15;
@@ -429,18 +440,18 @@ function dayHas(k){
 
 /* ============ numbers ============ */
 function scoreOf(k){
-  var d = state.days[k] || {};
-  var rd = ROUTINE.filter(function(r){ return (d.routine || {})[r.id]; }).length;
+  var d = state.days[k] || {}, routines = routineItems();
+  var rd = routines.filter(function(r){ return (d.routine || {})[r.id]; }).length;
   var ts = null, td = 0, tt = 0;
   if (d.tstats) { td = d.tstats.td; tt = d.tstats.tt; }
   else { ts = state.tasks.filter(function(t){ return t.date === k; }); td = ts.filter(function(t){ return t.done; }).length; tt = ts.length; }
   var water = Math.min(CUPS, d.water || 0);
   var logged = ((d.sleep != null && d.sleep > 0) ? 1 : 0) + (state.weights.some(function(w){ return w.date === k; }) ? 1 : 0);
-  var rp = rd / ROUTINE.length, wp = water / CUPS, tp = tt ? td / tt : null;
+  var rp = routines.length ? rd / routines.length : 1, wp = water / CUPS, tp = tt ? td / tt : null;
   var s = (tp === null)
     ? rp * 75 + wp * 15 + (logged / 2) * 10
     : rp * 45 + tp * 30 + wp * 15 + (logged / 2) * 10;
-  return {score: Math.round(s), rd:rd, rt:ROUTINE.length, td:td, tt:tt, water:water, logged:logged};
+  return {score: Math.round(s), rd:rd, rt:routines.length, td:td, tt:tt, water:water, logged:logged};
 }
 function weekStart(k){
   /* الأسبوع يبدأ السبت */
@@ -620,11 +631,16 @@ function secHome(){
 
   /* routine */
   out.push('<div class="card"><div class="h"><h2>روتين النهارده</h2><span class="sub">' + ar(st.rd) + ' من ' + ar(st.rt) + '</span></div>' +
-    '<div class="rgrid">' + ROUTINE.map(function(r){
+    '<div class="rgrid">' + routineItems().map(function(r){
       var on = !!(d.routine || {})[r.id];
-      return '<div class="item"><button class="chk' + (on ? " on" : "") + '" data-act="routine" data-id="' + r.id + '" aria-label="' + r.t + '"></button>' +
-        '<div class="tx' + (on ? " done" : "") + '">' + r.t + '</div></div>';
+      return '<div class="item"><button class="chk' + (on ? " on" : "") + '" data-act="routine" data-id="' + esc(r.id) + '" aria-label="' + esc(r.t) + '"></button>' +
+        '<div class="tx' + (on ? " done" : "") + '">' + esc(r.t) + '</div>' +
+        '<button class="x" data-act="routine-del" data-id="' + esc(r.id) + '" aria-label="امسح بند الروتين">✕</button></div>';
     }).join("") + '</div>' +
+    '<form data-form="routine" class="row" style="margin-top:10px">' +
+      '<input class="in" name="title" maxlength="60" placeholder="أضف بند للروتين" autocomplete="off" aria-label="بند جديد للروتين">' +
+      '<button class="btn pri" type="submit" style="flex:0 0 auto">أضف</button>' +
+    '</form>' +
   '</div>');
 
   /* plan */
@@ -1215,6 +1231,10 @@ var ACT = {
     d.routine[id] = !d.routine[id];
     save(); render();
   },
+  "routine-del": function(id){
+    state.routineItems = routineItems().filter(function(r){ return r.id !== id; });
+    save(); render(); toast("اتمسح من الروتين");
+  },
   "water+": function(){ var d = day(today()); d.water = Math.min(CUPS, d.water + 1); save(); render(); },
   "water-": function(){ var d = day(today()); d.water = Math.max(0, d.water - 1); save(); render(); },
   "timer-toggle": function(){
@@ -1346,6 +1366,13 @@ var FORMS = {
     if (!title) return;
     state.tasks.push({id: uid(), title: title, date: today(), done: false});
     save(); render(); toast("اتضاف");
+  },
+  routine: function(f){
+    var title = f.title.value.trim();
+    if (!title) { toast("اكتب اسم البند"); return; }
+    if (!Array.isArray(state.routineItems)) fixRoutineItems();
+    state.routineItems.push({id: uid(), t: title});
+    save(); render(); toast("اتضاف للروتين");
   },
   goal: function(f){
     var title = f.title.value.trim(), target = parseFloat(f.target.value);
@@ -1498,7 +1525,7 @@ document.getElementById("restoreFile").addEventListener("change", function(ev){
       if (!o || typeof o !== "object" || !o.days) throw new Error("bad");
       var b = blank();
       Object.keys(b).forEach(function(k){ if (o[k] === undefined) o[k] = b[k]; });
-      state = o; fixSettings(); rollTasks(); save(); render(); toast("النسخة رجعت");
+      state = o; fixRoutineItems(); fixSettings(); rollTasks(); save(); render(); toast("النسخة رجعت");
     } catch (e) { toast("الملف مش نسخة صالحة"); }
   };
   rd.readAsText(file);
