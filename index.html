@@ -308,9 +308,11 @@ function t12(s){ var m = hm(s), h = Math.floor(m / 60) % 24, mi = m % 60, hh = h
 function inBlock(b, nowM){ var a = hm(b.from), z = hm(b.to); if (a === z) return false; return a < z ? (nowM >= a && nowM < z) : (nowM >= a || nowM < z); }
 
 function blank(){
-  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), timer:{on:false, at:null}};
+  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), timer:{on:false, at:null},
+          commitments:[], settings:{monthStart:15, salary:0, salaryFrom:null}};
 }
 var state = load();
+fixSettings();
 rollTasks();
 
 function load(){
@@ -328,6 +330,83 @@ function save(){
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch (e) { toast("مساحة المتصفح امتلت — نزّل نسخة من «البيانات»"); }
 }
+/* ============ settings + month that starts on the 15th ============ */
+function fixSettings(){
+  if (!state.settings || typeof state.settings !== "object") state.settings = {};
+  var s = state.settings, ms = Number(s.monthStart);
+  s.monthStart = (ms >= 1 && ms <= 28) ? Math.round(ms) : 15;
+  s.salary = Number(s.salary) || 0;
+  if (!s.salaryFrom) s.salaryFrom = null;
+  if (!Array.isArray(state.commitments)) state.commitments = [];
+  if (!Array.isArray(state.courses)) state.courses = [];
+  state.courses.forEach(function(c){
+    if (!Array.isArray(c.days)) c.days = [];
+    if (!Array.isArray(c.sessions)) c.sessions = [];
+    c.done = !!c.done;
+  });
+}
+function monthStartDay(){ var d = Number((state.settings || {}).monthStart); return (d >= 1 && d <= 28) ? Math.round(d) : 15; }
+function perAnchor(k){
+  var p = parts(k), sd = monthStartDay();
+  if (p.d >= sd) return keyOf(p.y, p.m, 1);
+  var m = p.m - 1, y = p.y;
+  if (m < 1) { m = 12; y--; }
+  return keyOf(y, m, 1);
+}
+function perShift(anchor, n){
+  var p = parts(anchor), m = p.m + n, y = p.y;
+  while (m > 12) { m -= 12; y++; }
+  while (m < 1) { m += 12; y--; }
+  return keyOf(y, m, 1);
+}
+function perRange(anchor){
+  var p = parts(anchor), sd = monthStartDay();
+  var start = keyOf(p.y, p.m, Math.min(sd, dim(p.y, p.m)));
+  var end = addDays(perShift(anchor, 1), sd - 2);
+  return {start:start, end:end};
+}
+function perLabel(anchor){ var p = parts(anchor); return ar(MON[p.m - 1] + " " + p.y) + " · شهر " + ar(p.m); }
+function perLabelShort(anchor){ var p = parts(anchor); return ar(MON[p.m - 1] + " " + p.y); }
+function perCarry(anchor){
+  var r = perRange(anchor);
+  var inc = sumMoney(state.money.filter(function(m){ return m.dir === "in" && m.date < r.start; }));
+  var exp = sumMoney(state.money.filter(function(m){ return m.dir === "out" && m.date < r.start; }));
+  var sal = Number((state.settings || {}).salary) || 0, salBefore = 0;
+  if (sal && state.settings.salaryFrom) {
+    var a = state.settings.salaryFrom, guard = 0;
+    while (a < anchor && guard++ < 240) { salBefore += sal; a = perShift(a, 1); }
+  }
+  return salBefore + inc - exp;
+}
+function perCalc(anchor, carry){
+  var r = perRange(anchor);
+  var ins = state.money.filter(function(m){ return m.dir === "in" && m.date >= r.start && m.date <= r.end; });
+  var outs = state.money.filter(function(m){ return m.dir === "out" && m.date >= r.start && m.date <= r.end; });
+  var sal = Number((state.settings || {}).salary) || 0;
+  var salHere = (sal && state.settings.salaryFrom && anchor >= state.settings.salaryFrom) ? sal : 0;
+  var otherIn = sumMoney(ins), exp = sumMoney(outs);
+  var commits = state.commitments.filter(function(c){ return c.period === anchor; });
+  var comTotal = sumMoney(commits);
+  var total = carry + salHere + otherIn;
+  var left = total - exp;
+  return {anchor:anchor, range:r, sal:salHere, otherIn:otherIn, out:exp, carry:carry,
+          total:total, left:left, commits:commits, comTotal:comTotal, afterCommit:left - comTotal};
+}
+function dayCount(n){
+  n = Number(n) || 0;
+  if (n === 1) return "يوم واحد";
+  if (n === 2) return "يومين";
+  if (n <= 10) return ar(n) + " أيام";
+  return ar(n) + " يوم";
+}
+function perOptions(sel){
+  var cur = perAnchor(today()), list = [], i;
+  for (i = -6; i <= 6; i++) list.push(perShift(cur, i));
+  state.commitments.forEach(function(c){ if (c.period && list.indexOf(c.period) < 0) list.push(c.period); });
+  list.sort();
+  return list.map(function(a){ return '<option value="' + a + '"' + (a === sel ? " selected" : "") + '>' + perLabel(a) + '</option>'; }).join("");
+}
+
 function day(k){
   if (!state.days[k]) state.days[k] = {routine:{}, water:0, timerSec:0, note:"", sleep:null, workout:""};
   var d = state.days[k];
@@ -398,7 +477,7 @@ function timerSec(k){
 function periodStart(p){
   var t = today();
   if (p === "week") return weekStart(t);
-  if (p === "month") { var x = parts(t); return keyOf(x.y, x.m, 1); }
+  if (p === "month") { return perAnchor(t); }
   if (p === "3m") { var y = parts(t), m = y.m - 2, yy = y.y; if (m < 1) { m += 12; yy--; } return keyOf(yy, m, 1); }
   return keyOf(parts(t).y, 1, 1);
 }
@@ -475,7 +554,7 @@ var SECS = [
   {id:"data", t:"البيانات"}
 ];
 var active = "home";
-var ui = {cal:null, calSel:null, moneyP:"month", logP:"month", goalScope:"month", planEdit:null};
+var ui = {cal:null, calSel:null, moneyP:"month", moneyPer:null, logP:"month", goalScope:"month", planEdit:null};
 
 function navHTML(){
   return SECS.map(function(s){
@@ -508,6 +587,20 @@ function secHome(){
     '<button class="btn pri" data-act="start-day" style="flex:1.4 1 0">ابدأ يومي</button>' +
     '<button class="btn" data-act="focus-task" style="flex:1 1 0">تاسك جديد</button>' +
   '</div>');
+
+  /* today's course — read only */
+  var kc = today();
+  var tc = state.courses.filter(function(c){ return (c.days || []).indexOf(kc) >= 0; });
+  if (tc.length) {
+    out.push('<div class="card"><div class="h"><h2>كورس النهارده</h2><span class="pill gold">' + ar(tc.length) + '</span></div>' +
+      tc.map(function(c){
+        return '<div class="item"><div class="tx' + (c.done ? " done" : "") + '">' + esc(c.title) + '</div>' +
+          '<span class="pill' + (c.done ? " ok" : " gold") + '">' + (c.done ? "تم" : "لسة") + '</span></div>';
+      }).join("") +
+      '<p class="note" style="margin-top:9px">ده بيتقرأ من صفحة التطوير — مش بيتعدل من هنا.</p>' +
+      '<button class="btn sm ghost wide" data-act="tab" data-id="dev" style="margin-top:9px">افتح التطوير</button>' +
+    '</div>');
+  }
 
   /* timer + water */
   out.push('<div class="grid2"><div class="col">');
@@ -769,24 +862,20 @@ function chartSVG(ws){
 /* ---- dev ---- */
 function secDev(){
   var out = ['<div class="sect"><span class="dt"></span><h1>التطوير</h1><span class="ln"></span></div>'];
+  var k = today();
   var totalMin = 0;
   state.courses.forEach(function(c){ (c.sessions || []).forEach(function(s){ totalMin += Number(s.min) || 0; }); });
-  out.push('<div class="card"><div class="h"><h2>الكورسات</h2><span class="sub">' + ar(Math.round(totalMin / 60)) + ' ساعة مذاكرة</span></div>' +
-    (state.courses.length ? state.courses.map(function(c){
-      var ms = (c.sessions || []).reduce(function(a, s){ return a + (Number(s.min) || 0); }, 0);
-      return '<div style="padding:10px 0;border-bottom:1px dashed var(--line)">' +
-        '<div class="kv" style="border:0;padding:0 0 7px"><span>' + esc(c.title) + '</span><b>' + ar((c.sessions || []).length) + ' سيشن · ' + ar(ms) + ' دقيقة</b></div>' +
-        (c.sessions || []).slice().reverse().map(function(s){
-          return '<div class="item"><span class="meta" style="width:66px">' + fmtShort(s.date) + '</span><div class="tx">' + esc(s.what || "مذاكرة") + '</div><span class="pill">' + ar(s.min) + ' د</span></div>';
-        }).join("") +
-        '<form data-form="session" data-id="' + c.id + '" class="row" style="margin-top:9px">' +
-          '<input class="in" name="what" placeholder="اتعمل إيه؟" style="flex:2 1 140px" autocomplete="off">' +
-          '<input class="in" name="min" type="number" inputmode="numeric" placeholder="دقيقة" style="flex:1 1 80px">' +
-          '<button class="btn sm pri" type="submit" style="flex:0 0 auto">سجّل سيشن</button>' +
-        '</form>' +
-        '<div style="text-align:left"><button class="x" data-act="course-del" data-id="' + c.id + '" aria-label="امسح الكورس">امسح الكورس ✕</button></div>' +
-      '</div>';
-    }).join("") : empty("ضيف كورس وابدأ تسجّل فيه")) +
+  var notDone = state.courses.filter(function(c){ return !c.done; }).length;
+  var todayC = state.courses.filter(function(c){ return (c.days || []).indexOf(k) >= 0; });
+
+  out.push('<div class="card"><div class="h"><h2>الخلاصة</h2><span class="pill">' + ar(state.courses.length) + ' كورس</span></div>' +
+    '<div class="kv"><span>لسه مخلصهم</span><b>' + ar(notDone) + '</b></div>' +
+    '<div class="kv"><span>ساعات المذاكرة المسجلة</span><b>' + ar(Math.round(totalMin / 60)) + '</b></div>' +
+    '<div class="kv"><span>كورس النهارده</span><b>' + (todayC.length ? ar(todayC.length) : "مفيش") + '</b></div>' +
+  '</div>');
+
+  out.push('<div class="card"><div class="h"><h2>الكورسات</h2><span class="sub">' + ar(state.courses.length) + ' كورس</span></div>' +
+    (state.courses.length ? state.courses.map(courseBlock).join("") : empty("ضيف كورس وابدأ تسجّل فيه")) +
     '<form data-form="course" class="row" style="margin-top:11px">' +
       '<input class="in" name="title" placeholder="اسم الكورس" style="flex:2 1 160px" autocomplete="off">' +
       '<button class="btn pri" type="submit" style="flex:0 0 auto">أضف كورس</button>' +
@@ -794,6 +883,38 @@ function secDev(){
   '</div>');
   return out.join("");
 }
+function courseBlock(c){
+  var days = (c.days || []).slice().sort();
+  var ms = (c.sessions || []).reduce(function(a, s){ return a + (Number(s.min) || 0); }, 0);
+  var nxt = days.filter(function(d){ return d >= today(); })[0];
+  return '<div style="padding:10px 0;border-bottom:1px dashed var(--line)">' +
+    '<div class="kv" style="border:0;padding:0 0 7px"><span>' + esc(c.title) + '</span>' +
+      '<span class="pill' + (c.done ? ' ok' : ' gold') + '">' + (c.done ? "تم" : "لسة") + '</span></div>' +
+    '<div class="row" style="margin-bottom:6px;align-items:center">' +
+      '<button class="btn sm ' + (c.done ? "ghost" : "pri") + '" data-act="course-done" data-id="' + c.id + '" style="flex:0 0 auto">' + (c.done ? "رجّعه لسة" : "علّمه تم") + '</button>' +
+    '</div>' +
+    '<div class="meta" style="margin-bottom:8px">' + dayCount(days.length) + ' · ' + ar(ms) + ' دقيقة' + (nxt && !c.done ? ' · الجاي ' + fmtShort(nxt) : '') + '</div>' +
+    '<div class="meta" style="margin-bottom:6px">أيام الكورس</div>' +
+    (days.length ? '<div class="chips" style="margin-bottom:9px">' + days.map(function(d){
+      return '<span class="chip' + (d === today() ? " on" : "") + '" style="display:inline-flex;align-items:center;gap:6px">' + fmtShort(d) +
+        '<button class="x" data-act="cday-del" data-id="' + c.id + '|' + d + '" aria-label="امسح اليوم" style="padding:0;border:0;background:transparent;color:inherit">✕</button></span>';
+    }).join("") + '</div>' : '<div class="empty" style="padding:4px 0 9px">مفيش أيام محددة</div>') +
+    '<form data-form="cday" data-id="' + c.id + '" class="row" style="margin-bottom:10px">' +
+      '<input class="in" name="day" type="date" value="' + today() + '" style="flex:1 1 140px">' +
+      '<button class="btn sm" type="submit" style="flex:0 0 auto">أضف يوم</button>' +
+    '</form>' +
+    ((c.sessions || []).length ? (c.sessions || []).slice().reverse().map(function(s){
+      return '<div class="item"><span class="meta" style="width:66px">' + fmtShort(s.date) + '</span><div class="tx">' + esc(s.what || "مذاكرة") + '</div><span class="pill">' + ar(s.min) + ' د</span></div>';
+    }).join("") : '') +
+    '<form data-form="session" data-id="' + c.id + '" class="row" style="margin-top:9px">' +
+      '<input class="in" name="what" placeholder="اتعمل إيه؟" style="flex:2 1 140px" autocomplete="off">' +
+      '<input class="in" name="min" type="number" inputmode="numeric" placeholder="دقيقة" style="flex:1 1 80px">' +
+      '<button class="btn sm pri" type="submit" style="flex:0 0 auto">سجّل سيشن</button>' +
+    '</form>' +
+    '<div style="text-align:left"><button class="x" data-act="course-del" data-id="' + c.id + '" aria-label="امسح الكورس">امسح الكورس ✕</button></div>' +
+  '</div>';
+}
+
 
 /* ---- work ---- */
 function secWork(){
@@ -847,11 +968,70 @@ function secWork(){
 /* ---- money ---- */
 function secMoney(){
   var p = ui.moneyP;
-  var list = state.money.filter(function(m){ return inPeriod(m.date, p); }).sort(function(a, b){ return a.date < b.date ? 1 : -1; });
+  var cur = perAnchor(today());
+  var sel = ui.moneyPer || cur;
+  ui.moneyPer = sel;
+  var mr = perRange(sel);
+  var list = state.money.filter(function(m){
+    return (p === "month") ? (m.date >= mr.start && m.date <= mr.end) : inPeriod(m.date, p);
+  }).sort(function(a, b){ return a.date < b.date ? 1 : -1; });
   var inc = sumMoney(list.filter(function(m){ return m.dir === "in"; }));
   var exp = sumMoney(list.filter(function(m){ return m.dir === "out"; }));
+  var mc = perCalc(sel, perCarry(sel));
   var out = ['<div class="sect"><span class="dt"></span><h1>الفلوس</h1><span class="ln"></span></div>'];
-  out.push('<div class="card"><div class="chips" style="margin-bottom:11px">' + [["week","الأسبوع"],["month","الشهر"],["3m","٣ شهور"],["year","السنة"]].map(function(x){
+
+  /* salary + carry-over */
+  out.push('<div class="card"><div class="h"><div><h2>' + perLabel(sel) + '</h2><span class="sub">' + fmtShort(mc.range.start) + ' — ' + fmtShort(mc.range.end) + '</span></div>' +
+      '<div class="row auto">' +
+        '<button class="btn sm ghost" data-act="per-prev" aria-label="الشهر اللي فات">›</button>' +
+        '<button class="btn sm ghost" data-act="per-next" aria-label="الشهر اللي جاي">‹</button>' +
+      '</div></div>' +
+    '<div class="kv"><span>المرحّل من الشهر اللي فات</span><b>' + money(mc.carry) + '</b></div>' +
+    '<div class="kv"><span>الراتب</span><b class="pos">' + money(mc.sal) + '</b></div>' +
+    '<div class="kv"><span>داخل تاني</span><b class="pos">' + money(mc.otherIn) + '</b></div>' +
+    '<div class="kv"><span>إجمالي الداخل</span><b>' + money(mc.total) + '</b></div>' +
+    '<div class="kv"><span>خارج</span><b class="neg">' + money(mc.out) + '</b></div>' +
+    '<div class="kv"><span>المتبقي (بيروح للشهر اللي بعده)</span><b class="pos">' + money(mc.left) + '</b></div>' +
+    '<div class="kv"><span>التزامات الشهر</span><b class="neg">' + money(mc.comTotal) + '</b></div>' +
+    '<div class="kv"><span>الصافي بعد الالتزامات</span><b>' + money(mc.afterCommit) + '</b></div>' +
+    '<form data-form="salary" class="row" style="margin-top:11px">' +
+      '<input class="in" name="salary" type="number" inputmode="decimal" placeholder="الراتب الشهري" value="' + ((Number(state.settings.salary) || 0) || "") + '" style="flex:1 1 130px">' +
+      '<button class="btn pri" type="submit" style="flex:0 0 auto">احفظ الراتب</button>' +
+    '</form>' +
+    '<p class="note" style="margin-top:8px">الراتب بيتحسب من الشهر اللي تحدده وطالع. المتبقي بيترحّل لوحده للشهر اللي بعده.</p>' +
+  '</div>');
+
+  /* monthly commitments log */
+  var ckeys = {}, allCom = 0;
+  state.commitments.forEach(function(c){ ckeys[c.period] = 1; allCom += Number(c.amount) || 0; });
+  var clist = Object.keys(ckeys).sort().reverse();
+  out.push('<div class="card"><div class="h"><h2>سجل الالتزامات الشهرية</h2><span class="pill">' + money(allCom) + '</span></div>' +
+    (clist.length ? clist.map(function(a){
+      var items = state.commitments.filter(function(c){ return c.period === a; });
+      return '<div style="padding:9px 0;border-bottom:1px dashed var(--line)">' +
+        '<div class="kv" style="border:0;padding:0 0 7px"><span>' + perLabel(a) + '</span><b>' + money(sumMoney(items)) + '</b></div>' +
+        items.map(function(c){
+          return '<div class="item"><div class="tx">' + esc(c.label) + '</div>' +
+            '<b style="font-size:13px;white-space:nowrap">' + money(c.amount) + '</b>' +
+            '<button class="x" data-act="commit-del" data-id="' + c.id + '" aria-label="امسح">✕</button></div>';
+        }).join("") +
+      '</div>';
+    }).join("") : empty("لسه مفيش التزامات مسجلة")) +
+    '<form data-form="commit" style="margin-top:11px">' +
+      '<div class="row" style="margin-bottom:7px">' +
+        '<input class="in" name="label" placeholder="الالتزام (إيجار، نت، قسط…)" style="flex:2 1 150px" autocomplete="off">' +
+        '<input class="in" name="amount" type="number" inputmode="decimal" placeholder="المبلغ" style="flex:1 1 100px">' +
+      '</div>' +
+      '<div class="row">' +
+        '<select class="in" name="period" style="flex:2 1 150px">' + perOptions(sel) + '</select>' +
+        '<button class="btn pri" type="submit" style="flex:0 0 auto">أضف التزام</button>' +
+      '</div>' +
+    '</form>' +
+  '</div>');
+
+  /* period summary */
+  out.push('<div class="card"><div class="h"><h2>ملخص الفترة</h2><span class="sub">داخل وخارج</span></div>' +
+    '<div class="chips" style="margin-bottom:11px">' + [["week","الأسبوع"],["month","الشهر"],["3m","٣ شهور"],["year","السنة"]].map(function(x){
     return '<button class="chip' + (p === x[0] ? " on" : "") + '" data-act="money-period" data-id="' + x[0] + '">' + x[1] + '</button>';
   }).join("") + '</div>' +
     '<div class="kv"><span>داخل</span><b class="pos">' + money(inc) + '</b></div>' +
@@ -878,8 +1058,18 @@ function secMoney(){
         '<button class="x" data-act="money-del" data-id="' + m.id + '">✕</button></div>';
     }).join("") : empty("مفيش حركات في الفترة دي")) +
   '</div>');
+
+  /* month start day */
+  out.push('<div class="card"><div class="h"><h2>بداية الشهر</h2><span class="sub">دلوقتي يوم ' + ar(monthStartDay()) + '</span></div>' +
+    '<form data-form="monthstart" class="row">' +
+      '<input class="in" name="d" type="number" inputmode="numeric" min="1" max="28" value="' + monthStartDay() + '" style="flex:1 1 100px">' +
+      '<button class="btn" type="submit" style="flex:0 0 auto">غيّر</button>' +
+    '</form>' +
+    '<p class="note" style="margin-top:8px">الشهر عندك بيبدأ يوم ' + ar(monthStartDay()) + '، مش أول الشهر. غيّر الرقم من ١ لـ ٢٨.</p>' +
+  '</div>');
   return out.join("");
 }
+
 
 /* ---- log ---- */
 function secLog(){
@@ -1117,6 +1307,24 @@ var ACT = {
     save(); render(); toast("اتمسح من الخطة");
   },
   "money-period": function(p){ ui.moneyP = p; render(); },
+  "per-prev": function(){ var cur = perAnchor(today()); ui.moneyPer = perShift(ui.moneyPer || cur, -1); render(); },
+  "per-next": function(){ var cur = perAnchor(today()); ui.moneyPer = perShift(ui.moneyPer || cur, 1); render(); },
+  "commit-del": function(id){
+    state.commitments = state.commitments.filter(function(x){ return x.id !== id; });
+    save(); render();
+  },
+  "course-done": function(id){
+    var c = state.courses.filter(function(x){ return x.id === id; })[0];
+    if (!c) return;
+    c.done = !c.done; save(); render();
+    toast(c.done ? "الكورس خلص" : "رجع لسة");
+  },
+  "cday-del": function(id){
+    var a = String(id).split("|"), c = state.courses.filter(function(x){ return x.id === a[0]; })[0];
+    if (!c) return;
+    c.days = (c.days || []).filter(function(d){ return d !== a[1]; });
+    save(); render();
+  },
   "log-period": function(p){ ui.logP = p; render(); },
   "money-del": function(id){
     state.money = state.money.filter(function(x){ return x.id !== id; });
@@ -1167,7 +1375,7 @@ var FORMS = {
   course: function(f){
     var t = f.title.value.trim();
     if (!t) return;
-    state.courses.push({id: uid(), title: t, sessions: []});
+    state.courses.push({id: uid(), title: t, sessions: [], days: [], done: false});
     save(); render(); toast("الكورس اتضاف");
   },
   session: function(f){
@@ -1205,6 +1413,35 @@ var FORMS = {
     if (isNaN(amt)) { toast("اكتب المبلغ"); return; }
     state.money.push({id: uid(), date: f.date.value || today(), label: label || "حركة", amount: amt, dir: f.dir.value});
     save(); render(); toast("اتضافت");
+  },
+  salary: function(f){
+    var v = parseFloat(f.salary.value);
+    if (isNaN(v) || v < 0) { toast("اكتب الراتب"); return; }
+    state.settings.salary = v;
+    if (!state.settings.salaryFrom) state.settings.salaryFrom = perAnchor(today());
+    save(); render(); toast("الراتب اتحفظ");
+  },
+  monthstart: function(f){
+    var d = Math.round(parseFloat(f.d.value));
+    if (!(d >= 1 && d <= 28)) { toast("اكتب يوم من ١ لـ ٢٨"); return; }
+    state.settings.monthStart = d;
+    save(); render(); toast("بقى الشهر يبدأ يوم " + ar(d));
+  },
+  commit: function(f){
+    var label = f.label.value.trim(), amt = parseFloat(f.amount.value);
+    if (isNaN(amt)) { toast("اكتب المبلغ"); return; }
+    state.commitments.push({id: uid(), label: label || "التزام", amount: amt, period: f.period.value || perAnchor(today())});
+    save(); render(); toast("الالتزام اتضاف");
+  },
+  cday: function(f){
+    var c = state.courses.filter(function(x){ return x.id === f.getAttribute("data-id"); })[0];
+    var d = f.day.value;
+    if (!c) return;
+    if (!d) { toast("اختار اليوم"); return; }
+    c.days = c.days || [];
+    if (c.days.indexOf(d) < 0) c.days.push(d);
+    c.days.sort();
+    save(); render(); toast("اليوم اتضاف");
   },
   plan: function(f){
     var from = f.from.value, to = f.to.value, t = f.t.value.trim();
@@ -1261,7 +1498,7 @@ document.getElementById("restoreFile").addEventListener("change", function(ev){
       if (!o || typeof o !== "object" || !o.days) throw new Error("bad");
       var b = blank();
       Object.keys(b).forEach(function(k){ if (o[k] === undefined) o[k] = b[k]; });
-      state = o; rollTasks(); save(); render(); toast("النسخة رجعت");
+      state = o; fixSettings(); rollTasks(); save(); render(); toast("النسخة رجعت");
     } catch (e) { toast("الملف مش نسخة صالحة"); }
   };
   rd.readAsText(file);
