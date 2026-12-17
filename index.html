@@ -992,8 +992,25 @@ function secMoney(){
   var list = state.money.filter(function(m){
     return (p === "month") ? (m.date >= mr.start && m.date <= mr.end) : inPeriod(m.date, p);
   }).sort(function(a, b){ return a.date < b.date ? 1 : -1; });
+  var summaryStart = (p === "month") ? mr.start : periodStart(p);
+  var summaryEnd = (p === "month") ? mr.end : today();
   var inc = sumMoney(list.filter(function(m){ return m.dir === "in"; }));
   var exp = sumMoney(list.filter(function(m){ return m.dir === "out"; }));
+  var summarySalary = Number((state.settings || {}).salary) || 0;
+  var salaryAnchor = (state.settings || {}).salaryFrom;
+  if (summarySalary && salaryAnchor) {
+    var currentAnchor = perAnchor(today()), salaryGuard = 0;
+    while (salaryAnchor <= currentAnchor && salaryGuard++ < 240) {
+      var salaryRange = perRange(salaryAnchor);
+      if (salaryRange.start >= summaryStart && salaryRange.start <= summaryEnd) inc += summarySalary;
+      salaryAnchor = perShift(salaryAnchor, 1);
+    }
+  }
+  exp += sumMoney(state.commitments.filter(function(c){
+    if (!c.period) return false;
+    var commitmentRange = perRange(c.period);
+    return commitmentRange.start >= summaryStart && commitmentRange.start <= summaryEnd;
+  }));
   var mc = perCalc(sel, perCarry(sel));
   var out = ['<div class="sect"><span class="dt"></span><h1>الفلوس</h1><span class="ln"></span></div>'];
 
