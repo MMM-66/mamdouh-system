@@ -1145,7 +1145,7 @@ function secData(){
     '<div class="card"><div class="h"><h2>تصدير</h2><span class="pill">' + ar(Math.max(1, Math.round(size / 1024))) + ' ك.ب</span></div>' +
       '<button class="btn wide" data-act="csv" style="margin-bottom:8px">تصدير CSV</button>' +
       '<button class="btn pri wide" data-act="share-csv">ابعت الـ CSV لميمو</button>' +
-      '<p class="note" style="margin-top:9px">ملف CSV فيه سطر لكل يوم: السكور، التاسكات، الروتين، المية، النوم، الوزن، الداخل والخارج، والملاحظة. بيدخل Power BI على طول.</p>' +
+      '<p class="note" style="margin-top:9px">ملف CSV فيه سطر لكل يوم: السكور، التاسكات، الروتين، المية، النوم، الوزن، الداخل والخارج، والملاحظة، وسطر لكل هدف ومهمة بالاسم والفترة والحالة.</p>' +
     '</div>' +
     '<div class="card"><div class="h"><h2>نسخة كاملة</h2></div>' +
       '<button class="btn wide" data-act="backup" style="margin-bottom:8px">نزّل نسخة احتياطية (JSON)</button>' +
@@ -1165,9 +1165,18 @@ function csvCell(v){
   var s = String(v == null ? "" : v);
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
+function isGoalDone(g){ return !!(g && g.target && Number(g.current || 0) >= Number(g.target)); }
+function goalStatusText(g){ return isGoalDone(g) ? "مكتمل" : "قيد التنفيذ"; }
+function goalPeriodText(scope){ return ({month:"الشهر", quarter:"الربع", year:"السنة"})[scope] || String(scope || ""); }
 function toCSV(){
-  var head = ["التاريخ","السكور","تاسكات منجزة","اجمالي التاسكات","روتين منجز","اجمالي الروتين","مية (كوباية)","نوم (ساعة)","الوزن","تمرين","داخل","خارج","ملاحظة"];
+  var head = ["التاريخ","السكور","تاسكات منجزة","اجمالي التاسكات","روتين منجز","اجمالي الروتين","مية (كوباية)","نوم (ساعة)","الوزن","تمرين","داخل","خارج","ملاحظة","نوع السجل","الاسم","الفترة","الحالة"];
   var rows = [head], all = {};
+  state.goals.forEach(function(g){
+    rows.push(["", "", "", "", "", "", "", "", "", "", "", "", "", "هدف", g.title || "", goalPeriodText(g.scope), goalStatusText(g)]);
+  });
+  state.tasks.forEach(function(t){
+    rows.push([t.date || "", "", "", "", "", "", "", "", "", "", "", "", "", "مهمة", t.title || "", "", t.done ? "منجزة" : "غير منجزة"]);
+  });
   Object.keys(state.days).forEach(function(k){ all[k] = 1; });
   state.tasks.forEach(function(t){ all[t.date] = 1; });
   state.money.forEach(function(m){ all[m.date] = 1; });
@@ -1182,10 +1191,18 @@ function toCSV(){
       (d.workout || ""),
       sumMoney(state.money.filter(function(m){ return m.date === k && m.dir === "in"; })),
       sumMoney(state.money.filter(function(m){ return m.date === k && m.dir === "out"; })),
-      (d.note || "")
+      (d.note || ""), "يوم", "", "", ""
     ]);
   });
   return "\ufeff" + rows.map(function(r){ return r.map(csvCell).join(","); }).join("\r\n");
+}
+function backupJSON(){
+  var backup = JSON.parse(JSON.stringify(state));
+  backup.goals = (Array.isArray(backup.goals) ? backup.goals : []).map(function(g){
+    g.status = goalStatusText(g);
+    return g;
+  });
+  return JSON.stringify(backup, null, 1);
 }
 function download(filename, text, mime){
   try {
@@ -1369,7 +1386,7 @@ var ACT = {
   },
   csv: function(){ download("mamdouh-" + today() + ".csv", toCSV(), "text/csv;charset=utf-8"); },
   "share-csv": function(){ shareCSV(); },
-  backup: function(){ download("mamdouh-backup-" + today() + ".json", JSON.stringify(state, null, 1), "application/json"); },
+  backup: function(){ download("mamdouh-backup-" + today() + ".json", backupJSON(), "application/json"); },
   restore: function(){ document.getElementById("restoreFile").click(); },
   wipe: function(){
     if (!confirm("متأكد؟ كل البيانات هتتمسح.")) return;
