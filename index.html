@@ -387,7 +387,8 @@ function perCarry(anchor){
     var a = state.settings.salaryFrom, guard = 0;
     while (a < anchor && guard++ < 240) { salBefore += sal; a = perShift(a, 1); }
   }
-  return salBefore + inc - exp;
+  var priorCommits = sumMoney(state.commitments.filter(function(c){ return c.period < anchor; }));
+  return salBefore + inc - exp - priorCommits;
 }
 function perCalc(anchor, carry){
   var r = perRange(anchor);
@@ -1007,14 +1008,13 @@ function secMoney(){
     '<div class="kv"><span>داخل تاني</span><b class="pos">' + money(mc.otherIn) + '</b></div>' +
     '<div class="kv"><span>إجمالي الداخل</span><b>' + money(mc.total) + '</b></div>' +
     '<div class="kv"><span>خارج</span><b class="neg">' + money(mc.out) + '</b></div>' +
-    '<div class="kv"><span>المتبقي (بيروح للشهر اللي بعده)</span><b class="pos">' + money(mc.left) + '</b></div>' +
+    '<div class="kv"><span>المتبقي بعد الالتزامات (بيروح للشهر اللي بعده)</span><b class="pos">' + money(mc.afterCommit) + '</b></div>' +
     '<div class="kv"><span>التزامات الشهر</span><b class="neg">' + money(mc.comTotal) + '</b></div>' +
-    '<div class="kv"><span>الصافي بعد الالتزامات</span><b>' + money(mc.afterCommit) + '</b></div>' +
     '<form data-form="salary" class="row" style="margin-top:11px">' +
       '<input class="in" name="salary" type="number" inputmode="decimal" placeholder="الراتب الشهري" value="' + ((Number(state.settings.salary) || 0) || "") + '" style="flex:1 1 130px">' +
       '<button class="btn pri" type="submit" style="flex:0 0 auto">احفظ الراتب</button>' +
     '</form>' +
-    '<p class="note" style="margin-top:8px">الراتب بيتحسب من الشهر اللي تحدده وطالع. المتبقي بيترحّل لوحده للشهر اللي بعده.</p>' +
+    '<p class="note" style="margin-top:8px">الراتب بيتحسب من الشهر اللي تحدده وطالع. المتبقي بعد الالتزامات بيترحّل لوحده للشهر اللي بعده.</p>' +
   '</div>');
 
   /* monthly commitments log */
