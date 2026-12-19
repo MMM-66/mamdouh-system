@@ -308,12 +308,13 @@ function t12(s){ var m = hm(s), h = Math.floor(m / 60) % 24, mi = m % 60, hh = h
 function inBlock(b, nowM){ var a = hm(b.from), z = hm(b.to); if (a === z) return false; return a < z ? (nowM >= a && nowM < z) : (nowM >= a || nowM < z); }
 
 function blank(){
-  return {v:1, tasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), routineItems:ROUTINE.map(function(r){ return {id:r.id, t:r.t}; }), timer:{on:false, at:null},
+  return {v:1, tasks:[], monthlyTasks:[], days:{}, goals:[], weights:[], courses:[], clients:[], money:[], events:[], plan:defaultPlan(), routineItems:ROUTINE.map(function(r){ return {id:r.id, t:r.t}; }), timer:{on:false, at:null},
           commitments:[], settings:{monthStart:15, salary:0, salaryFrom:null}};
 }
 var state = load();
 fixSettings();
 rollTasks();
+rollMonthlyTasks();
 
 function load(){
   var b = blank();
@@ -349,6 +350,15 @@ function fixSettings(){
   s.salary = Number(s.salary) || 0;
   if (!s.salaryFrom) s.salaryFrom = null;
   if (!Array.isArray(state.commitments)) state.commitments = [];
+  if (!Array.isArray(state.monthlyTasks)) state.monthlyTasks = [];
+  state.monthlyTasks.forEach(function(t){
+    if (!t.id) t.id = uid();
+    if (!t.lineage) t.lineage = t.id;
+    if (!t.period) t.period = perAnchor(today());
+    t.title = String(t.title || "");
+    t.done = !!t.done;
+    t.deleted = !!t.deleted;
+  });
   if (!Array.isArray(state.courses)) state.courses = [];
   state.courses.forEach(function(c){
     if (!Array.isArray(c.days)) c.days = [];
@@ -546,6 +556,32 @@ function rollTag(t){
   var lbl = (t.orig === addDays(tk, -1)) ? "مرحّل من إمبارح" : ("مرحّل من " + fmtShort(t.orig));
   return '<span class="rolltag">' + lbl + '</span>';
 }
+function monthlyTaskTag(t){
+  return t.rolledFrom ? '<span class="rolltag">مرحّل من ' + esc(perLabelShort(t.rolledFrom)) + '</span>' : '';
+}
+function monthlyTasksFor(period){
+  return state.monthlyTasks.filter(function(t){ return t.period === period && !t.deleted; });
+}
+/* Each rollover creates one linked period copy. The previous month's record stays unchanged. */
+function rollMonthlyTasks(){
+  var current = perAnchor(today()), latest = {}, moved = false;
+  state.monthlyTasks.forEach(function(t){
+    var lineage = t.lineage || t.id;
+    if (!lineage) return;
+    var prev = latest[lineage];
+    if (!prev || t.period >= prev.period) latest[lineage] = t;
+  });
+  Object.keys(latest).forEach(function(lineage){
+    var source = latest[lineage];
+    if (!source.period || source.period >= current || source.done || source.deleted) return;
+    var exists = state.monthlyTasks.some(function(t){ return t.lineage === lineage && t.period === current; });
+    if (exists) return;
+    state.monthlyTasks.push({id:uid(), lineage:lineage, title:source.title, done:false, period:current, rolledFrom:source.period});
+    moved = true;
+  });
+  if (moved) save();
+  return moved;
+}
 function greet(){
   var h = nowP().h;
   if (h < 12) return "صباح الخير";
@@ -566,7 +602,7 @@ var SECS = [
   {id:"data", t:"البيانات"}
 ];
 var active = "home";
-var ui = {cal:null, calSel:null, moneyP:"month", moneyPer:null, logP:"month", goalScope:"month", planEdit:null};
+var ui = {cal:null, calSel:null, moneyP:"month", moneyPer:null, logP:"month", goalScope:"month", planEdit:null, monthTaskPer:null, monthTaskEdit:null};
 
 function navHTML(){
   return SECS.map(function(s){
@@ -611,6 +647,19 @@ function secHome(){
       }).join("") +
       '<p class="note" style="margin-top:9px">ده بيتقرأ من صفحة التطوير — مش بيتعدل من هنا.</p>' +
       '<button class="btn sm ghost wide" data-act="tab" data-id="dev" style="margin-top:9px">افتح التطوير</button>' +
+    '</div>');
+  }
+
+  /* current month's tasks — read only */
+  var currentTaskPeriod = perAnchor(k), homeMonthlyTasks = monthlyTasksFor(currentTaskPeriod);
+  if (homeMonthlyTasks.length) {
+    out.push('<div class="card"><div class="h"><h2>تاسكات الشهر</h2><span class="pill gold">' + esc(perLabelShort(currentTaskPeriod)) + '</span></div>' +
+      homeMonthlyTasks.map(function(t){
+        return '<div class="item"><div class="tx' + (t.done ? " done" : "") + '">' + esc(t.title) + monthlyTaskTag(t) + '</div>' +
+          '<span class="pill' + (t.done ? " ok" : " gold") + '">' + (t.done ? "تم" : "لسة") + '</span></div>';
+      }).join("") +
+      '<p class="note" style="margin-top:9px">دي للعرض بس — الإضافة والتعديل من صفحة الشهر.</p>' +
+      '<button class="btn sm ghost wide" data-act="tab" data-id="month" style="margin-top:9px">افتح صفحة الشهر</button>' +
     '</div>');
   }
 
@@ -788,6 +837,34 @@ function secMonth(){
   var monthEvs = state.events.filter(function(e){ return inSameMonth(e.date, ck); }).sort(function(a, b){ return a.date < b.date ? -1 : 1; });
   var out = ['<div class="sect"><span class="dt"></span><h1>الشهر</h1><span class="ln"></span></div>'];
   out.push(calHTML(ck, false));
+  var taskPeriod = ui.monthTaskPer || perAnchor(today());
+  var monthlyTasks = monthlyTasksFor(taskPeriod);
+  out.push('<div class="card" id="monthlyTasksCard"><div class="h"><h2>تاسكات الشهر</h2><span class="sub">' + esc(perLabelShort(taskPeriod)) + '</span></div>' +
+    '<div class="chips" style="margin-bottom:10px">' +
+      '<button class="chip" data-act="month-task-prev">الشهر السابق</button>' +
+      '<button class="chip" data-act="month-task-current">الشهر الحالي</button>' +
+      '<button class="chip" data-act="month-task-next">الشهر التالي</button>' +
+    '</div>' +
+    (monthlyTasks.length ? monthlyTasks.map(function(t){
+      if (ui.monthTaskEdit === t.id) {
+        return '<div class="item"><button class="chk' + (t.done ? " on" : "") + '" data-act="monthly-task-toggle" data-id="' + esc(t.id) + '" aria-label="تم"></button>' +
+          '<form data-form="monthly-task-edit" data-id="' + esc(t.id) + '" class="row" style="flex:1 1 100%;align-items:center">' +
+            '<input class="in" name="title" maxlength="100" value="' + esc(t.title) + '" aria-label="اسم التاسك الشهري">' +
+            '<button class="btn sm pri" type="submit" style="flex:0 0 auto">احفظ</button>' +
+            '<button class="btn sm ghost" type="button" data-act="monthly-task-cancel" style="flex:0 0 auto">إلغاء</button>' +
+          '</form></div>';
+      }
+      return '<div class="item"><button class="chk' + (t.done ? " on" : "") + '" data-act="monthly-task-toggle" data-id="' + esc(t.id) + '" aria-label="تم"></button>' +
+        '<div class="tx' + (t.done ? " done" : "") + '">' + esc(t.title) + monthlyTaskTag(t) + '</div>' +
+        '<button class="btn sm ghost" data-act="monthly-task-edit" data-id="' + esc(t.id) + '">تعديل</button>' +
+        '<button class="x" data-act="monthly-task-delete" data-id="' + esc(t.id) + '" aria-label="امسح التاسك الشهري">✕</button></div>';
+    }).join("") : empty("مفيش تاسكات للشهر ده")) +
+    '<form data-form="monthly-task" class="row" style="margin-top:11px">' +
+      '<input class="in" name="title" maxlength="100" placeholder="اكتب تاسك الشهر…" autocomplete="off" aria-label="تاسك الشهر" style="flex:2 1 160px">' +
+      '<button class="btn pri" type="submit" style="flex:0 0 auto">أضف</button>' +
+    '</form>' +
+    '<p class="note" style="margin-top:9px">الشهر بيتحسب من يوم ' + ar(monthStartDay()) + '، واللي لسه بيتنقل للشهر اللي بعده.</p>' +
+  '</div>');
   out.push('<div class="card"><div class="h"><h2>' + fmtLong(sel) + '</h2><span class="pill">' + ar(evs.length) + '</span></div>' +
     (evs.length ? evs.map(function(e){
       return '<div class="item"><span class="pill gold">' + (e.time ? ar(e.time) : "—") + '</span>' +
@@ -1145,12 +1222,12 @@ function secData(){
     '<div class="card"><div class="h"><h2>تصدير</h2><span class="pill">' + ar(Math.max(1, Math.round(size / 1024))) + ' ك.ب</span></div>' +
       '<button class="btn wide" data-act="csv" style="margin-bottom:8px">تصدير CSV</button>' +
       '<button class="btn pri wide" data-act="share-csv">ابعت الـ CSV لميمو</button>' +
-      '<p class="note" style="margin-top:9px">ملف CSV فيه سطر لكل يوم: السكور، التاسكات، الروتين، المية، النوم، الوزن، الداخل والخارج، والملاحظة، وسطر لكل هدف ومهمة بالاسم والفترة والحالة.</p>' +
+      '<p class="note" style="margin-top:9px">ملف CSV فيه سطر لكل يوم: السكور، التاسكات، الروتين، المية، النوم، الوزن، الداخل والخارج، والملاحظة، وسطر لكل هدف وكل تاسك بالاسم والفترة والحالة.</p>' +
     '</div>' +
     '<div class="card"><div class="h"><h2>نسخة كاملة</h2></div>' +
       '<button class="btn wide" data-act="backup" style="margin-bottom:8px">نزّل نسخة احتياطية (JSON)</button>' +
       '<button class="btn wide ghost" data-act="restore">استرجع من نسخة</button>' +
-      '<p class="note" style="margin-top:9px">النسخة دي فيها كل حاجة: الأهداف، العملاء، الفلوس، الكورسات. خليها في مكان آمن.</p>' +
+      '<p class="note" style="margin-top:9px">النسخة دي فيها كل حاجة: التاسكات والأهداف والعملاء والفلوس والكورسات. خليها في مكان آمن.</p>' +
     '</div>' +
     '<div class="card"><div class="h"><h2>تصفير</h2></div>' +
       '<button class="btn wide danger" data-act="wipe">امسح كل البيانات</button>' +
@@ -1176,6 +1253,9 @@ function toCSV(){
   });
   state.tasks.forEach(function(t){
     rows.push([t.date || "", "", "", "", "", "", "", "", "", "", "", "", "", "مهمة", t.title || "", "", t.done ? "منجزة" : "غير منجزة"]);
+  });
+  state.monthlyTasks.forEach(function(t){
+    rows.push(["", "", "", "", "", "", "", "", "", "", "", "", "", "مهمة شهرية", t.title || "", perLabelShort(t.period || ""), t.deleted ? "محذوفة" : (t.done ? "منجزة" : "غير منجزة") + (t.rolledFrom ? " · مرحّلة من " + perLabelShort(t.rolledFrom) : "")]);
   });
   Object.keys(state.days).forEach(function(k){ all[k] = 1; });
   state.tasks.forEach(function(t){ all[t.date] = 1; });
@@ -1311,6 +1391,19 @@ var ACT = {
     state.events = state.events.filter(function(x){ return x.id !== id; });
     save(); render();
   },
+  "month-task-prev": function(){ ui.monthTaskPer = perShift(ui.monthTaskPer || perAnchor(today()), -1); ui.monthTaskEdit = null; render(); },
+  "month-task-current": function(){ ui.monthTaskPer = perAnchor(today()); ui.monthTaskEdit = null; render(); },
+  "month-task-next": function(){ ui.monthTaskPer = perShift(ui.monthTaskPer || perAnchor(today()), 1); ui.monthTaskEdit = null; render(); },
+  "monthly-task-toggle": function(id){
+    var t = state.monthlyTasks.filter(function(x){ return x.id === id && !x.deleted; })[0];
+    if (t) { t.done = !t.done; save(); render(); }
+  },
+  "monthly-task-edit": function(id){ ui.monthTaskEdit = id; render(); },
+  "monthly-task-cancel": function(){ ui.monthTaskEdit = null; render(); },
+  "monthly-task-delete": function(id){
+    var t = state.monthlyTasks.filter(function(x){ return x.id === id && !x.deleted; })[0];
+    if (t) { t.deleted = true; save(); render(); }
+  },
   workout: function(x){
     var d = day(today());
     d.workout = (d.workout === x) ? "" : x;
@@ -1400,6 +1493,20 @@ var FORMS = {
     if (!title) return;
     state.tasks.push({id: uid(), title: title, date: today(), done: false});
     save(); render(); toast("اتضاف");
+  },
+  "monthly-task": function(f){
+    var title = f.title.value.trim();
+    if (!title) { toast("اكتب اسم التاسك"); return; }
+    var period = ui.monthTaskPer || perAnchor(today());
+    var id = uid();
+    state.monthlyTasks.push({id:id, lineage:id, title:title, period:period, done:false});
+    save(); render(); toast("تاسك الشهر اتضاف");
+  },
+  "monthly-task-edit": function(f){
+    var t = state.monthlyTasks.filter(function(x){ return x.id === f.getAttribute("data-id") && !x.deleted; })[0];
+    var title = f.title.value.trim();
+    if (!t || !title) { toast("اكتب اسم التاسك"); return; }
+    t.title = title; ui.monthTaskEdit = null; save(); render(); toast("التاسك اتعدل");
   },
   routine: function(f){
     var title = f.title.value.trim();
@@ -1559,7 +1666,7 @@ document.getElementById("restoreFile").addEventListener("change", function(ev){
       if (!o || typeof o !== "object" || !o.days) throw new Error("bad");
       var b = blank();
       Object.keys(b).forEach(function(k){ if (o[k] === undefined) o[k] = b[k]; });
-      state = o; fixRoutineItems(); fixSettings(); rollTasks(); save(); render(); toast("النسخة رجعت");
+      state = o; fixRoutineItems(); fixSettings(); rollTasks(); rollMonthlyTasks(); save(); render(); toast("النسخة رجعت");
     } catch (e) { toast("الملف مش نسخة صالحة"); }
   };
   rd.readAsText(file);
@@ -1575,7 +1682,9 @@ setInterval(function(){
   if (c) c.textContent = fmtClock(p.h, p.mi) + " · القاهرة";
   var d = document.getElementById("hDate");
   if (d) d.textContent = fmtLong(today());
-  if (rollTasks()) render();
+  var changed = rollTasks();
+  if (rollMonthlyTasks()) changed = true;
+  if (changed) render();
 }, 30000);
 
 
