@@ -650,22 +650,6 @@ function secHome(){
     '</div>');
   }
 
-  /* current month's tasks — read only */
-  var currentTaskPeriod = perAnchor(k), homeMonthlyTasks = monthlyTasksFor(currentTaskPeriod);
-  if (homeMonthlyTasks.length) {
-    out.push('<div class="card"><div class="h"><h2>تاسكات الشهر</h2><span class="pill gold">' + esc(perLabelShort(currentTaskPeriod)) + '</span></div>' +
-      homeMonthlyTasks.map(function(t){
-        return '<div class="item"><div class="tx' + (t.done ? " done" : "") + '">' + esc(t.title) + monthlyTaskTag(t) + '</div>' +
-          '<span class="pill' + (t.done ? " ok" : " gold") + '">' + (t.done ? "تم" : "لسة") + '</span></div>';
-      }).join("") +
-      '<p class="note" style="margin-top:9px">دي للعرض بس — الإضافة والتعديل من صفحة الشهر.</p>' +
-      '<button class="btn sm ghost wide" data-act="tab" data-id="month" style="margin-top:9px">افتح صفحة الشهر</button>' +
-    '</div>');
-  }
-
-  /* timer + water */
-  out.push('<div class="grid2"><div class="col">');
-
   /* tasks */
   out.push('<div class="card" id="taskCard"><div class="h"><h2>تاسكات النهارده</h2><span class="sub">' + ar(tasks.length - open) + ' من ' + ar(tasks.length) + '</span></div>' +
     '<form data-form="task" class="row" style="margin-bottom:10px">' +
@@ -678,6 +662,22 @@ function secHome(){
         '<button class="x" data-act="task-del" data-id="' + t.id + '" aria-label="امسح">✕</button></div>';
     }).join("") : empty("لسه مفيش تاسكات النهارده")) +
   '</div>');
+
+  /* timer + water */
+  out.push('<div class="grid2"><div class="col">');
+
+  /* current month's tasks — read only */
+  var currentTaskPeriod = perAnchor(k), homeMonthlyTasks = monthlyTasksFor(currentTaskPeriod);
+  if (homeMonthlyTasks.length) {
+    out.push('<div class="card"><div class="h"><h2>تاسكات الشهر</h2><span class="pill gold">' + esc(perLabelShort(currentTaskPeriod)) + '</span></div>' +
+      homeMonthlyTasks.map(function(t){
+        return '<div class="item"><div class="tx' + (t.done ? " done" : "") + '">' + esc(t.title) + monthlyTaskTag(t) + '</div>' +
+          '<span class="pill' + (t.done ? " ok" : " gold") + '">' + (t.done ? "تم" : "لسة") + '</span></div>';
+      }).join("") +
+      '<p class="note" style="margin-top:9px">دي للعرض بس — الإضافة والتعديل من صفحة الشهر.</p>' +
+      '<button class="btn sm ghost wide" data-act="tab" data-id="month" style="margin-top:9px">افتح صفحة الشهر</button>' +
+    '</div>');
+  }
 
   /* routine */
   out.push('<div class="card"><div class="h"><h2>روتين النهارده</h2><span class="sub">' + ar(st.rd) + ' من ' + ar(st.rt) + '</span></div>' +
