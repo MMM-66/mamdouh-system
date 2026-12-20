@@ -663,9 +663,6 @@ function secHome(){
     }).join("") : empty("لسه مفيش تاسكات النهارده")) +
   '</div>');
 
-  /* timer + water */
-  out.push('<div class="grid2"><div class="col">');
-
   /* current month's tasks — read only */
   var currentTaskPeriod = perAnchor(k), homeMonthlyTasks = monthlyTasksFor(currentTaskPeriod);
   if (homeMonthlyTasks.length) {
@@ -678,6 +675,9 @@ function secHome(){
       '<button class="btn sm ghost wide" data-act="tab" data-id="month" style="margin-top:9px">افتح صفحة الشهر</button>' +
     '</div>');
   }
+
+  /* timer + water */
+  out.push('<div class="grid2"><div class="col">');
 
   /* routine */
   out.push('<div class="card"><div class="h"><h2>روتين النهارده</h2><span class="sub">' + ar(st.rd) + ' من ' + ar(st.rt) + '</span></div>' +
